@@ -14,8 +14,8 @@ using Microsoft.Win32;
 using System.Windows.Automation;
 [assembly:AssemblyTitle("ClipDock")]
 [assembly:AssemblyProduct("ClipDock")]
-[assembly:AssemblyVersion("1.3.0.0")]
-internal sealed class ClipDock {
+[assembly:AssemblyVersion("1.4.0.0")]
+internal sealed partial class ClipDock {
     internal Window w;
     TextBox link;
     string site="YouTube",saved;
@@ -53,35 +53,32 @@ internal sealed class ClipDock {
     }
     void SetButton() {
         bool busy=job!=null,spotify=site=="Spotify";
-        string action=busy?(spotify?"Cancel":"Cancel download"):saved!=null?"Show in folder":spotify?"Save MP3":"Download video";
+        string action=busy?(spotify?"Cancel":"Cancel download"):saved!=null?"Show in folder":
+            loading?"Loading preview…":spotify?(audio==null?"Choose audio file":"Save MP3"):"Download video";
         Txt("ActionText").Text=action;
         AutomationProperties.SetName(Btn("Go"),action);
         Btn("Go").Background=ColorOf(busy?"#2B2B2B":"#FAFAFA");
         Btn("Go").Foreground=ColorOf(busy?"#FFFFFF":"#0B0B0B");
         Get<System.Windows.Shapes.Path>("Arrow").Stroke=Btn("Go").Foreground;
-        Show("Arrow",!busy);
+        Show("Arrow",!busy&&!loading&&(!spotify||audio!=null));
+        Btn("Go").IsEnabled=busy||!loading;
         Get<System.Windows.Shapes.Path>("Arrow").Data=Geometry.Parse(saved!=null?
           "M0,3 Q0,1 2,1 H7 L10,4 H16 Q18,4 18,6 V15 H0 Z":"M9,0 V12 M3.5,6.5 L9,12 14.5,6.5 M0,13 V16 Q0,18 2,18 H16 Q18,18 18,16 V13");
-        Get<Grid>("Platforms").IsEnabled=link.IsEnabled=Btn("Paste").IsEnabled=!busy;
+        Get<Grid>("Platforms").IsEnabled=link.IsEnabled=Btn("Paste").IsEnabled=Btn("Settings").IsEnabled=Btn("Browse").IsEnabled=Btn("Listen").IsEnabled=!busy;
     }
     void SelectPlatform(string name) {
         site=name;
         bool spotify=site=="Spotify";
-        Show("Chain",!spotify);Show("Music",spotify);
-        Txt("Caption").Text=spotify?"Local audio file":"Video link";
-        Txt("Hint").Text=spotify?"Choose audio from your PC":"Paste a "+site+" link";
+        Show("LocalRow",spotify);
+        Txt("Caption").Text=spotify?"Spotify track link (optional)":"Video link";
+        Txt("Hint").Text=spotify?"Paste a Spotify track link":"Paste a "+site+" link";
         Txt("Badge").Text=spotify?"MP3":"HQ";
-        Btn("Paste").Content=spotify?"Browse":"Paste";
-        link.IsReadOnly=spotify;link.IsTabStop=!spotify;
-        link.Cursor=spotify?Cursors.Hand:Cursors.IBeam;
-        link.Text=spotify&&audio!=null?Path.GetFileName(audio):"";
-        link.ToolTip=spotify?audio:null;
-        Txt("Quality").Text=spotify?AudioQuality():"Best available quality";
-        Reset();
-        if(!spotify)link.Focus();
+        link.Clear();
+        UpdateInput();
+        link.Focus();
     }
     string AudioQuality() {
-        return audio!=null && Path.GetExtension(audio).Equals(".mp3",StringComparison.OrdinalIgnoreCase)?"Original quality":"320 kbps";
+        return audio!=null && Path.GetExtension(audio).Equals(".mp3",StringComparison.OrdinalIgnoreCase)?"Original quality":prefs.Audio+" kbps";
     }
     static BitmapSource MonochromePortrait() {
         using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("Portrait.png")) {
@@ -109,16 +106,14 @@ internal sealed class ClipDock {
         Get<Grid>("Top").MouseLeftButtonDown+=(o,e)=>{if(e.ButtonState==MouseButtonState.Pressed) w.DragMove();};
         Btn("Min").Click+=(o,e)=>w.WindowState=WindowState.Minimized;
         Btn("Exit").Click+=(o,e)=>w.Close();
-        w.Closing+=(o,e)=>{if(job!=null){e.Cancel=true;closing=true;job.Cancel();}};
+        w.Closing+=(o,e)=>{StopListening();CancelPreview();if(job!=null){e.Cancel=true;closing=true;job.Cancel();}};
         foreach(string name in new[]{"YouTube","Spotify","TikTok"})
             Get<RadioButton>(name).Checked+=(o,e)=>SelectPlatform(((RadioButton)o).Name);
-        link.TextChanged+=(o,e)=>{Show("Hint",link.Text.Length==0);Reset();};
+        link.TextChanged+=(o,e)=>UpdateInput();
         link.GotKeyboardFocus+=(o,e)=>Get<Border>("Entry").BorderBrush=ColorOf("#929292");
         link.LostKeyboardFocus+=(o,e)=>Get<Border>("Entry").BorderBrush=ColorOf("#353535");
-        link.PreviewMouseLeftButtonDown+=(o,e)=>{if(site=="Spotify" && job==null){e.Handled=true;PickAudio();}};
         link.KeyDown+=(o,e)=>{if(e.Key==Key.Enter){e.Handled=true;Start();}};
         Btn("Paste").Click+=(o,e)=>{
-            if(site=="Spotify"){PickAudio();return;}
             try {
                 string value=Clipboard.GetText().Trim();
                 if(value.Length==0 || value.Length>4096){Report("Copy a link first, then click Paste.",-2,true);return;}
@@ -127,33 +122,40 @@ internal sealed class ClipDock {
         };
         Btn("Folder").Click+=(o,e)=>OpenFolder(null);
         Btn("Go").Click+=(o,e)=>Start();
+        Btn("Browse").Click+=(o,e)=>PickAudio();
+        Btn("Listen").Click+=(o,e)=>Listen();
+        InitSettings();
+        UpdateInput();
     }
     bool PickAudio() {
+            StopListening();
             var pick=new OpenFileDialog {
-                Title="Choose audio to save as MP3 in Downloads",
+                Title="Choose your local audio file",
                 Filter="Audio files|*.mp3;*.flac;*.m4a;*.wav;*.aac;*.ogg;*.opus;*.wma;*.aiff;*.aif;*.alac;*.webm",
                 CheckFileExists=true,Multiselect=false,RestoreDirectory=true
             };
             if(pick.ShowDialog(w)!=true)return false;
             audio=pick.FileName;
-            link.Text=Path.GetFileName(audio);
-            link.ToolTip=audio;
-            Txt("Quality").Text=AudioQuality();
+            manualAudio=true;
+            RefreshSource();
+            if(!loading && (link.Text.Trim()=="" || !trackReady))ShowFile();
             Reset();return true;
     }
     void OpenFolder(string file) {
         try {
-            Directory.CreateDirectory(Downloads);
+            Directory.CreateDirectory(Destination);
             if(file!=null && File.Exists(file))
                 Process.Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe"),"/select,\""+file+"\"");
-            else Process.Start(new ProcessStartInfo(Downloads){ UseShellExecute=true });
-        }catch(Exception){Report("Couldn’t open Downloads. Check your folder permissions.",-2,true);}
+            else Process.Start(new ProcessStartInfo(Destination){ UseShellExecute=true });
+        }catch(Exception){Report("Couldn’t open the folder. Check your settings.",-2,true);}
     }
     void Start() {
+        if(loading || editing)return;
         if(job!=null){job.Cancel(); Txt("ActionText").Text="Cancelling…";return;}
         if(saved!=null){OpenFolder(saved);return;}
         if(site=="Spotify") {
-            if(audio!=null || PickAudio())BeginSave(null,audio);
+            if(audio==null){PickAudio();return;}
+            BeginSave(null,audio);
             return;
         }
         string url=Links.Parse(link.Text,site);
@@ -164,6 +166,7 @@ internal sealed class ClipDock {
         BeginSave(url,null);
     }
     async void BeginSave(string url,string localFile) {
+        StopListening();
         job=new CancellationTokenSource();
         var token=job.Token;
         var current=job;
@@ -174,16 +177,16 @@ internal sealed class ClipDock {
                 w.Dispatcher.BeginInvoke(new Action(()=>{if(current==job && !token.IsCancellationRequested)Report(text,value);}));
             });
             saved=await Task.Run(()=>{
-                string bin=Bundle.Prepare(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ClipDock"),token);
-                if(localFile!=null) return Engine.SaveAudio(bin,Downloads,localFile,token,progress);
-                return Engine.Run(bin,Downloads,"-- \""+url+"\"",token,progress);
+                string bin=Bundle.Prepare(Preferences.Root,token);
+                if(localFile!=null) return Engine.SaveAudio(bin,Destination,localFile,token,progress,prefs.Audio);
+                return Engine.Run(bin,Destination,"-- \""+url+"\"",token,progress,prefs.Video);
             });
-            Report("Saved to Downloads  ·  "+Path.GetFileName(saved));
+            Report("Saved  ·  "+Path.GetFileName(saved));
             if(localFile==null){link.Focus();link.SelectAll();}
         } catch(OperationCanceledException) {Report("Download cancelled.");}
           catch(InvalidOperationException ex){Report(ex.Message,-2,true);}
           catch(InvalidDataException ex){Report(ex.Message,-2,true);}
-          catch(UnauthorizedAccessException){Report("Windows denied access. Check permissions for Downloads and AppData.",-2,true);}
+          catch(UnauthorizedAccessException){Report("Windows denied access. Check your folder permissions.",-2,true);}
           catch(IOException){Report("Couldn’t save the file. Check free space and folder permissions.",-2,true);}
           catch(Exception){Report("Couldn’t start the media tools. Check that the EXE is intact and Windows allows it to run.",-2,true);}
         finally {

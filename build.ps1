@@ -50,12 +50,13 @@ try {
         "/r:$framework\WPF\WindowsBase.dll",'/r:System.Xaml.dll','/r:System.IO.Compression.dll',
         '/resource:src\Mono.xaml,Window.xaml','/resource:assets\Portrait.png,Portrait.png',
         "/resource:$stage\tools.zip,tools.zip","/resource:$stage\manifest.txt,manifest.txt",
-        '/win32icon:assets\ClipDock.ico','/win32manifest:src\app.manifest','/out:dist\ClipDock-1.3.exe',
-        'src\Engine.cs','src\App.cs'
+        '/r:System.Net.Http.dll','/r:System.Web.Extensions.dll','/r:System.Windows.Forms.dll',
+        '/win32icon:assets\ClipDock.ico','/win32manifest:src\app.manifest','/out:dist\ClipDock-1.4.exe',
+        'src\Engine.cs','src\App.cs','src\Controls.cs','src\Preview.cs'
     )
     & $compiler @options
     if ($LASTEXITCODE -ne 0) { throw 'Compilation failed.' }
-    Get-FileHash -LiteralPath 'dist\ClipDock-1.3.exe' | Format-List Path,Hash
+    Get-FileHash -LiteralPath 'dist\ClipDock-1.4.exe' | Format-List Path,Hash
 } finally {
     Pop-Location
 }

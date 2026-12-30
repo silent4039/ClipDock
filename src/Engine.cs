@@ -19,6 +19,12 @@ internal static class Links {
             (u.Scheme!="http" && u.Scheme!="https")) return null;
         string host=u.IdnHost.ToLowerInvariant(), path=u.AbsolutePath.TrimEnd('/');
         string clean="https://"+host+path;
+        if (site=="Spotify") {
+            var track=Regex.Match(path,@"^/(?:intl-[a-zA-Z-]+/)?(?:embed/)?track/([a-zA-Z0-9]{22})$");
+            if(host=="open.spotify.com" && track.Success)
+                return "https://open.spotify.com/track/"+track.Groups[1].Value;
+            if(host=="spotify.link" && Regex.IsMatch(path,@"^/[a-zA-Z0-9_-]{4,60}$"))return clean;
+        }
         if (site=="YouTube") {
             string id="";
             if (Regex.IsMatch(host,@"^(www\.)?youtu\.be$")) id=path.TrimStart('/');
@@ -95,7 +101,8 @@ internal sealed class ProcessGroup : IDisposable {
 
 internal static class Engine {
     static string Q(string s) {return "\""+s+"\"";}
-    internal static string SaveAudio(string bin,string dest,string source,CancellationToken ct,Action<string,double> update) {
+    internal static string SaveAudio(string bin,string dest,string source,CancellationToken ct,Action<string,double> update,int bitrate=320) {
+        if(Array.IndexOf(Preferences.Bitrates,bitrate)<0)throw new ArgumentOutOfRangeException("bitrate");
         ct.ThrowIfCancellationRequested();
         if (!File.Exists(source) || !Path.IsPathRooted(source) ||
             !Regex.IsMatch(Path.GetExtension(source),@"^\.(mp3|flac|m4a|wav|aac|ogg|opus|wma|aiff?|alac|webm)$",RegexOptions.IgnoreCase))
@@ -117,12 +124,12 @@ internal static class Engine {
                     }
                 }
             } else {
-                update("Converting to MP3 at 320 kbps…",-1);
+                update("Converting to MP3 at "+bitrate+" kbps…",-1);
                 using(var group=new ProcessGroup())
                 using(var p=new Process()) {
                     p.StartInfo=new ProcessStartInfo(Path.Combine(bin,"ffmpeg.exe"),
                         "-nostdin -n -v error -xerror -protocol_whitelist file -i "+Q(source)+
-                        " -map 0:a:0 -map_metadata 0 -vn -c:a libmp3lame -b:a 320k -ar 44100 -ac 2 -f mp3 "+Q(temp)){
+                        " -map 0:a:0 -map_metadata 0 -vn -c:a libmp3lame -b:a "+bitrate+"k -ar 44100 -ac 2 -f mp3 "+Q(temp)){
                         WorkingDirectory=bin,UseShellExecute=false,CreateNoWindow=true
                     };
                     p.Start();group.Attach(p);
@@ -140,17 +147,21 @@ internal static class Engine {
             try { if(File.Exists(temp))File.Delete(temp); }catch(IOException){}catch(UnauthorizedAccessException){}
         }
     }
-    internal static string Options(string bin) {
+    internal static string Options(string bin,int resolution,bool preview=false) {
+        if(Array.IndexOf(Preferences.Resolutions,resolution)<0)throw new ArgumentOutOfRangeException("resolution");
+        string sort=resolution==0?"res":"res:"+resolution;
         return "--ignore-config --no-plugin-dirs --no-remote-components --no-cache-dir --no-update --no-playlist --playlist-end 1 "+
           "--use-extractors Youtube,TikTok,vm.tiktok --match-filters \"!is_live\" --abort-on-unavailable-fragments "+
-          "--encoding utf-8 --no-color --no-warnings --no-simulate --newline --progress --progress-delta 0.3 "+
+          "--encoding utf-8 --no-color --no-warnings --newline "+
           "--socket-timeout 25 --retries 3 --extractor-retries 2 --windows-filenames --trim-filenames 135 "+
           "--ffmpeg-location "+Q(bin)+" --js-runtimes "+Q("deno:"+Path.Combine(bin,"deno.exe"))+
-          " -f \"bv*+ba/b/bv\" -S \"res,fps,quality,br\" -o \"%(title).95s [%(id)s].%(ext)s\" "+
+          " -f \"bv*+ba/b/bv\" -S \""+sort+",fps,quality,br\" "+
+          (preview?"--simulate --no-progress --print \"%(.{title,thumbnail,uploader,duration_string,resolution})j\" ":
+          "--no-simulate --progress --progress-delta 0.3 -o \"%(title).95s [%(id)s].%(ext)s\" "+
           "--print \"before_dl:READY:%(resolution)s\" --progress-template \"download:GET:%(progress._percent_str)s:%(info.vcodec)s\" "+
-          "--print \"after_move:DONE:%(filepath)s\" ";
+          "--print \"after_move:DONE:%(filepath)s\" ");
     }
-    internal static string Run(string bin,string dest,string arguments,CancellationToken ct,Action<string,double> update) {
+    internal static string Run(string bin,string dest,string arguments,CancellationToken ct,Action<string,double> update,int resolution=0) {
         Directory.CreateDirectory(dest);
         string folder=Path.Combine(dest,".clipdock-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
@@ -158,7 +169,7 @@ internal static class Engine {
             string saved=null,err="",size="";
             using (var group=new ProcessGroup())
             using (var p=new Process()) {
-                p.StartInfo=new ProcessStartInfo(Path.Combine(bin,"yt-dlp.exe"),Options(bin)+arguments) {
+                p.StartInfo=new ProcessStartInfo(Path.Combine(bin,"yt-dlp.exe"),Options(bin,resolution)+arguments) {
                     WorkingDirectory=folder, UseShellExecute=false, CreateNoWindow=true, RedirectStandardOutput=true,
                     RedirectStandardError=true, StandardOutputEncoding=Encoding.UTF8, StandardErrorEncoding=Encoding.UTF8
                 };
