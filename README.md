@@ -1,24 +1,24 @@
 # ClipDock
 
-A compact Windows app for saving individual YouTube and TikTok videos and converting local audio files to MP3.
+A compact Windows app for saving YouTube and TikTok videos. YouTube also supports audio-only MP3 output.
 
-**[Download ClipDock 1.4 for Windows x64](https://github.com/silent4039/ClipDock/releases/download/v1.4.0/ClipDock-1.4.exe)** · [Release notes and SHA-256](https://github.com/silent4039/ClipDock/releases/tag/v1.4.0)
+**[Download ClipDock 1.4.1 for Windows x64](https://github.com/silent4039/ClipDock/releases/download/v1.4.1/ClipDock-1.4.1.exe)** · [Release notes and SHA-256](https://github.com/silent4039/ClipDock/releases/tag/v1.4.1)
 
 ![The ClipDock window with its monochrome portrait, platform tabs and video link field](docs/preview.png)
 
 ## Use ClipDock
 
-Run `ClipDock-1.4.exe` on 64-bit Windows 10 or 11 with .NET Framework 4.8. The executable is unsigned. No installer is needed.
+Run `ClipDock-1.4.1.exe` on 64-bit Windows 10 or 11 with .NET Framework 4.8. The executable is unsigned. No installer is needed.
 
-- **YouTube and TikTok** — Paste a link to one public video. Review its thumbnail, title, creator, duration and selected resolution, then choose **Download video**. Availability depends on the platform. A missing thumbnail does not prevent downloading.
-- **Spotify** — Paste a track link to see its title and artwork. ClipDock uses Spotify’s [oEmbed endpoint](https://developer.spotify.com/documentation/embeds/reference/oembed) for metadata only. The MP3 comes from an audio file you own on your PC. ClipDock cannot export Spotify streams or offline downloads.
-- **Local audio** — On the Spotify tab, select **Choose audio file**. You can skip the link. Check the filename and use the play button to preview up to 15 seconds if Windows supports the format. Select **Save MP3**. Existing MP3s are copied without re-encoding.
+1. Select **YouTube** or **TikTok** and paste a link to one public video you have permission to save.
+2. Review the thumbnail, title, creator and duration. In video mode, the preview also shows the selected resolution when available.
+3. On YouTube, choose **Video** or **Audio only**, then click **Download video** or **Download MP3**. TikTok supports video downloads only.
 
 ## Settings
 
 Select the gear at the top of the window. Choose a save folder, preferred video resolution and MP3 conversion bitrate, then select **Save settings**. The defaults are Downloads, best available quality and 320 kbps. Resolution is a preference and depends on available streams.
 
-To match track links to your files, choose an optional **Local music folder**. ClipDock looks only in that folder for a single filename matching the track title without the extension. For example, a track called *Morning Walk* can match `Morning Walk.flac`. If several files match, select one manually. Check the filename before converting. The file stays on your PC.
+For YouTube audio, choose 128, 192, 256 or 320 kbps. A higher output bitrate cannot restore detail missing from the source.
 
 ![Download folder and quality settings](docs/settings.png)
 
@@ -34,15 +34,15 @@ Open PowerShell 7 in the repository root on Windows x64. You need .NET Framework
 .\build.ps1
 ```
 
-The script fetches pinned releases of yt-dlp, Deno and FFmpeg, verifies their SHA-256 checksums, then compiles the C# and WPF application with the .NET Framework compiler. The output is `dist\ClipDock-1.4.exe`. Downloaded dependencies are cached in `.build`. Both generated folders can be removed after building.
+The script fetches pinned releases of yt-dlp, Deno and FFmpeg, verifies their SHA-256 checksums, then compiles the C# and WPF application with the .NET Framework compiler. The output is `dist\ClipDock-1.4.1.exe`. Downloaded dependencies are cached in `.build`. Both generated folders can be removed after building.
 
 ## Project files
 
 | Path | Contents |
 | --- | --- |
 | [src/App.cs](src/App.cs) | Window behavior, file selection and progress updates |
-| [src/Controls.cs](src/Controls.cs) | Settings, preview controls and local audio playback |
-| [src/Preview.cs](src/Preview.cs) | Metadata, artwork, local matching and settings storage |
+| [src/Controls.cs](src/Controls.cs) | Settings and media previews |
+| [src/Preview.cs](src/Preview.cs) | Video metadata, thumbnails and settings storage |
 | [src/Engine.cs](src/Engine.cs) | Link validation, tool extraction, downloads and audio conversion |
 | [src/Mono.xaml](src/Mono.xaml) | Interface layout and monochrome theme |
 | [notices](notices/README.txt) | Third-party tool versions, source links and license notices |

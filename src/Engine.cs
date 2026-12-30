@@ -19,12 +19,6 @@ internal static class Links {
             (u.Scheme!="http" && u.Scheme!="https")) return null;
         string host=u.IdnHost.ToLowerInvariant(), path=u.AbsolutePath.TrimEnd('/');
         string clean="https://"+host+path;
-        if (site=="Spotify") {
-            var track=Regex.Match(path,@"^/(?:intl-[a-zA-Z-]+/)?(?:embed/)?track/([a-zA-Z0-9]{22})$");
-            if(host=="open.spotify.com" && track.Success)
-                return "https://open.spotify.com/track/"+track.Groups[1].Value;
-            if(host=="spotify.link" && Regex.IsMatch(path,@"^/[a-zA-Z0-9_-]{4,60}$"))return clean;
-        }
         if (site=="YouTube") {
             string id="";
             if (Regex.IsMatch(host,@"^(www\.)?youtu\.be$")) id=path.TrimStart('/');
@@ -105,8 +99,8 @@ internal static class Engine {
         if(Array.IndexOf(Preferences.Bitrates,bitrate)<0)throw new ArgumentOutOfRangeException("bitrate");
         ct.ThrowIfCancellationRequested();
         if (!File.Exists(source) || !Path.IsPathRooted(source) ||
-            !Regex.IsMatch(Path.GetExtension(source),@"^\.(mp3|flac|m4a|wav|aac|ogg|opus|wma|aiff?|alac|webm)$",RegexOptions.IgnoreCase))
-            throw new InvalidOperationException("Choose an audio file stored on this PC.");
+            !Regex.IsMatch(Path.GetExtension(source),@"^\.(mp3|flac|m4a|wav|aac|ogg|opus|wma|aiff?|alac|webm|mp4|mkv|mov|m4v|3gp|ts)$",RegexOptions.IgnoreCase))
+            throw new InvalidOperationException("The video did not return a supported audio stream.");
         Directory.CreateDirectory(dest);
         string name=Path.GetFileNameWithoutExtension(source);
         string output=Path.Combine(dest,name+".mp3");
@@ -135,7 +129,7 @@ internal static class Engine {
                     p.Start();group.Attach(p);
                     using(ct.Register(group.Stop))p.WaitForExit();
                     ct.ThrowIfCancellationRequested();
-                    if(p.ExitCode!=0)throw new InvalidOperationException("Couldn’t convert this file. Choose an unprotected audio file, such as WAV, FLAC or M4A.");
+                    if(p.ExitCode!=0)throw new InvalidOperationException("Couldn’t convert the audio stream to MP3. Check that this video includes sound.");
                 }
             }
             ct.ThrowIfCancellationRequested();
@@ -147,21 +141,22 @@ internal static class Engine {
             try { if(File.Exists(temp))File.Delete(temp); }catch(IOException){}catch(UnauthorizedAccessException){}
         }
     }
-    internal static string Options(string bin,int resolution,bool preview=false) {
+    internal static string Options(string bin,int resolution,bool preview=false,int bitrate=0) {
         if(Array.IndexOf(Preferences.Resolutions,resolution)<0)throw new ArgumentOutOfRangeException("resolution");
+        if(bitrate!=0 && Array.IndexOf(Preferences.Bitrates,bitrate)<0)throw new ArgumentOutOfRangeException("bitrate");
         string sort=resolution==0?"res":"res:"+resolution;
         return "--ignore-config --no-plugin-dirs --no-remote-components --no-cache-dir --no-update --no-playlist --playlist-end 1 "+
           "--use-extractors Youtube,TikTok,vm.tiktok --match-filters \"!is_live\" --abort-on-unavailable-fragments "+
           "--encoding utf-8 --no-color --no-warnings --newline "+
           "--socket-timeout 25 --retries 3 --extractor-retries 2 --windows-filenames --trim-filenames 135 "+
           "--ffmpeg-location "+Q(bin)+" --js-runtimes "+Q("deno:"+Path.Combine(bin,"deno.exe"))+
-          " -f \"bv*+ba/b/bv\" -S \""+sort+",fps,quality,br\" "+
+          (bitrate==0?" -f \"bv*+ba/b/bv\" -S \""+sort+",fps,quality,br\" ":" -f \"ba/b\" ")+
           (preview?"--simulate --no-progress --print \"%(.{title,thumbnail,uploader,duration_string,resolution})j\" ":
           "--no-simulate --progress --progress-delta 0.3 -o \"%(title).95s [%(id)s].%(ext)s\" "+
           "--print \"before_dl:READY:%(resolution)s\" --progress-template \"download:GET:%(progress._percent_str)s:%(info.vcodec)s\" "+
           "--print \"after_move:DONE:%(filepath)s\" ");
     }
-    internal static string Run(string bin,string dest,string arguments,CancellationToken ct,Action<string,double> update,int resolution=0) {
+    internal static string Run(string bin,string dest,string arguments,CancellationToken ct,Action<string,double> update,int resolution=0,int bitrate=0) {
         Directory.CreateDirectory(dest);
         string folder=Path.Combine(dest,".clipdock-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
@@ -169,7 +164,7 @@ internal static class Engine {
             string saved=null,err="",size="";
             using (var group=new ProcessGroup())
             using (var p=new Process()) {
-                p.StartInfo=new ProcessStartInfo(Path.Combine(bin,"yt-dlp.exe"),Options(bin,resolution)+arguments) {
+                p.StartInfo=new ProcessStartInfo(Path.Combine(bin,"yt-dlp.exe"),Options(bin,resolution,false,bitrate)+arguments) {
                     WorkingDirectory=folder, UseShellExecute=false, CreateNoWindow=true, RedirectStandardOutput=true,
                     RedirectStandardError=true, StandardOutputEncoding=Encoding.UTF8, StandardErrorEncoding=Encoding.UTF8
                 };
@@ -180,14 +175,14 @@ internal static class Engine {
                     if(line.StartsWith("DONE:")) saved=line.Substring(5);
                     else if(line.StartsWith("READY:")) {
                         size=line.Substring(6).Replace("x"," × ");
-                        if(size=="NA") size="";
+                        if(size=="NA"||bitrate!=0) size="";
                         update("Starting download…   "+size,-1);
                     } else if(line.StartsWith("GET:")) {
                         string[] f=line.Split(':');
                         double v;
                         if(f.Length>=3 && double.TryParse(f[1].Trim().TrimEnd('%'),System.Globalization.NumberStyles.Float,
                           System.Globalization.CultureInfo.InvariantCulture,out v))
-                            update(v>=100?"Finishing…   "+size:("Downloading "+(f[2]=="none"?"audio":"video")+"   "+f[1].Trim()+"     "+size),v);
+                            update(v>=100?"Finishing…   "+size:("Downloading "+(bitrate!=0||f[2]=="none"?"audio":"video")+"   "+f[1].Trim()+"     "+size),v);
                         else update("Downloading…   "+size,-1);
                     }
                 };
@@ -213,6 +208,7 @@ internal static class Engine {
                 }
             }
             string file=Path.Combine(folder,Path.GetFileName(saved));
+            if(bitrate!=0)return SaveAudio(bin,dest,file,ct,update,bitrate);
             string ext=Path.GetExtension(file);
             if(!Regex.IsMatch(ext,@"^\.(?:mp4|webm|mkv|mov|m4v|3gp|flv|ts)$",RegexOptions.IgnoreCase) ||
                 !File.Exists(file) || new FileInfo(file).Length==0) throw new InvalidDataException("No complete video was returned.");

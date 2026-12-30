@@ -14,12 +14,24 @@ using Microsoft.Win32;
 using System.Windows.Automation;
 [assembly:AssemblyTitle("ClipDock")]
 [assembly:AssemblyProduct("ClipDock")]
-[assembly:AssemblyVersion("1.4.0.0")]
+[assembly:AssemblyVersion("1.4.1.0")]
 internal sealed partial class ClipDock {
     internal Window w;
     TextBox link;
     string site="YouTube",saved;
-    string audio;
+    bool onlyAudio;
+    bool AudioOnly {get {return site=="YouTube" && onlyAudio;}}
+    void SetFormat(bool mp3){
+        if(job!=null)return;
+        onlyAudio=mp3;
+        foreach(string id in new[]{"VideoMode","AudioMode"}){
+            bool active=(id=="AudioMode")==onlyAudio;
+            Btn(id).Background=ColorOf(active?"#F3F3F3":"#181818");
+            Btn(id).Foreground=ColorOf(active?"#101010":"#C8C8C8");
+            AutomationProperties.SetHelpText(Btn(id),active?"Selected":"");
+        }
+        Reset();RefreshSource();
+    }
     CancellationTokenSource job;
     bool closing;
     static string Downloads {
@@ -52,33 +64,27 @@ internal sealed partial class ClipDock {
         SetButton();
     }
     void SetButton() {
-        bool busy=job!=null,spotify=site=="Spotify";
-        string action=busy?(spotify?"Cancel":"Cancel download"):saved!=null?"Show in folder":
-            loading?"Loading preview…":spotify?(audio==null?"Choose audio file":"Save MP3"):"Download video";
+        bool busy=job!=null;
+        string action=busy?"Cancel download":saved!=null?"Show in folder":
+            loading?"Loading preview…":AudioOnly?"Download MP3":"Download video";
         Txt("ActionText").Text=action;
         AutomationProperties.SetName(Btn("Go"),action);
         Btn("Go").Background=ColorOf(busy?"#2B2B2B":"#FAFAFA");
         Btn("Go").Foreground=ColorOf(busy?"#FFFFFF":"#0B0B0B");
         Get<System.Windows.Shapes.Path>("Arrow").Stroke=Btn("Go").Foreground;
-        Show("Arrow",!busy&&!loading&&(!spotify||audio!=null));
+        Show("Arrow",!busy&&!loading);
         Btn("Go").IsEnabled=busy||!loading;
         Get<System.Windows.Shapes.Path>("Arrow").Data=Geometry.Parse(saved!=null?
           "M0,3 Q0,1 2,1 H7 L10,4 H16 Q18,4 18,6 V15 H0 Z":"M9,0 V12 M3.5,6.5 L9,12 14.5,6.5 M0,13 V16 Q0,18 2,18 H16 Q18,18 18,16 V13");
-        Get<Grid>("Platforms").IsEnabled=link.IsEnabled=Btn("Paste").IsEnabled=Btn("Settings").IsEnabled=Btn("Browse").IsEnabled=Btn("Listen").IsEnabled=!busy;
+        Get<Grid>("Platforms").IsEnabled=link.IsEnabled=Btn("Paste").IsEnabled=Btn("Settings").IsEnabled=Get<Grid>("FormatRow").IsEnabled=!busy;
     }
     void SelectPlatform(string name) {
         site=name;
-        bool spotify=site=="Spotify";
-        Show("LocalRow",spotify);
-        Txt("Caption").Text=spotify?"Spotify track link (optional)":"Video link";
-        Txt("Hint").Text=spotify?"Paste a Spotify track link":"Paste a "+site+" link";
-        Txt("Badge").Text=spotify?"MP3":"HQ";
+        Show("FormatRow",site=="YouTube");
+        Txt("Hint").Text="Paste a "+site+" link";
         link.Clear();
         UpdateInput();
         link.Focus();
-    }
-    string AudioQuality() {
-        return audio!=null && Path.GetExtension(audio).Equals(".mp3",StringComparison.OrdinalIgnoreCase)?"Original quality":prefs.Audio+" kbps";
     }
     static BitmapSource MonochromePortrait() {
         using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("Portrait.png")) {
@@ -106,8 +112,8 @@ internal sealed partial class ClipDock {
         Get<Grid>("Top").MouseLeftButtonDown+=(o,e)=>{if(e.ButtonState==MouseButtonState.Pressed) w.DragMove();};
         Btn("Min").Click+=(o,e)=>w.WindowState=WindowState.Minimized;
         Btn("Exit").Click+=(o,e)=>w.Close();
-        w.Closing+=(o,e)=>{StopListening();CancelPreview();if(job!=null){e.Cancel=true;closing=true;job.Cancel();}};
-        foreach(string name in new[]{"YouTube","Spotify","TikTok"})
+        w.Closing+=(o,e)=>{CancelPreview();if(job!=null){e.Cancel=true;closing=true;job.Cancel();}};
+        foreach(string name in new[]{"YouTube","TikTok"})
             Get<RadioButton>(name).Checked+=(o,e)=>SelectPlatform(((RadioButton)o).Name);
         link.TextChanged+=(o,e)=>UpdateInput();
         link.GotKeyboardFocus+=(o,e)=>Get<Border>("Entry").BorderBrush=ColorOf("#929292");
@@ -122,24 +128,10 @@ internal sealed partial class ClipDock {
         };
         Btn("Folder").Click+=(o,e)=>OpenFolder(null);
         Btn("Go").Click+=(o,e)=>Start();
-        Btn("Browse").Click+=(o,e)=>PickAudio();
-        Btn("Listen").Click+=(o,e)=>Listen();
-        InitSettings();
+        Btn("VideoMode").Click+=(o,e)=>SetFormat(false);
+        Btn("AudioMode").Click+=(o,e)=>SetFormat(true);
+        InitSettings();SetFormat(false);
         UpdateInput();
-    }
-    bool PickAudio() {
-            StopListening();
-            var pick=new OpenFileDialog {
-                Title="Choose your local audio file",
-                Filter="Audio files|*.mp3;*.flac;*.m4a;*.wav;*.aac;*.ogg;*.opus;*.wma;*.aiff;*.aif;*.alac;*.webm",
-                CheckFileExists=true,Multiselect=false,RestoreDirectory=true
-            };
-            if(pick.ShowDialog(w)!=true)return false;
-            audio=pick.FileName;
-            manualAudio=true;
-            RefreshSource();
-            if(!loading && (link.Text.Trim()=="" || !trackReady))ShowFile();
-            Reset();return true;
     }
     void OpenFolder(string file) {
         try {
@@ -153,36 +145,32 @@ internal sealed partial class ClipDock {
         if(loading || editing)return;
         if(job!=null){job.Cancel(); Txt("ActionText").Text="Cancelling…";return;}
         if(saved!=null){OpenFolder(saved);return;}
-        if(site=="Spotify") {
-            if(audio==null){PickAudio();return;}
-            BeginSave(null,audio);
-            return;
-        }
         string url=Links.Parse(link.Text,site);
         if(url==null) {
             Report("Paste a link to one "+site+" video.",-2,true);
             link.Focus();link.SelectAll();return;
         }
-        BeginSave(url,null);
+        BeginSave(url);
     }
-    async void BeginSave(string url,string localFile) {
-        StopListening();
+    async void BeginSave(string url) {
+        int bitrate=AudioOnly?prefs.Audio:0;
+
         job=new CancellationTokenSource();
         var token=job.Token;
         var current=job;
         SetButton();
-        Report(localFile==null?"Preparing video tools…":"Preparing MP3…",-1);
+        Report(bitrate==0?"Preparing video tools…":"Preparing MP3…",-1);
         try {
             var progress=new Action<string,double>((text,value)=>{
                 w.Dispatcher.BeginInvoke(new Action(()=>{if(current==job && !token.IsCancellationRequested)Report(text,value);}));
             });
             saved=await Task.Run(()=>{
                 string bin=Bundle.Prepare(Preferences.Root,token);
-                if(localFile!=null) return Engine.SaveAudio(bin,Destination,localFile,token,progress,prefs.Audio);
-                return Engine.Run(bin,Destination,"-- \""+url+"\"",token,progress,prefs.Video);
+
+                return Engine.Run(bin,Destination,"-- \""+url+"\"",token,progress,prefs.Video,bitrate);
             });
             Report("Saved  ·  "+Path.GetFileName(saved));
-            if(localFile==null){link.Focus();link.SelectAll();}
+            link.Focus();link.SelectAll();
         } catch(OperationCanceledException) {Report("Download cancelled.");}
           catch(InvalidOperationException ex){Report(ex.Message,-2,true);}
           catch(InvalidDataException ex){Report(ex.Message,-2,true);}

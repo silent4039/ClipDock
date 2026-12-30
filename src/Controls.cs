@@ -12,52 +12,30 @@ using Forms=System.Windows.Forms;
 
 internal sealed partial class ClipDock {
     Preferences prefs=Preferences.Read(Preferences.Root),draft;
-    bool loading,editing,manualAudio,trackReady;
+    bool loading,editing;
+    string videoDetails;
     CancellationTokenSource pending;
     string Destination {get{return prefs.Folder==""?Downloads:prefs.Folder;}}
-    MediaPlayer player;
-    System.Windows.Threading.DispatcherTimer stopTimer;
-    void StopListening(){
-        if(stopTimer!=null){stopTimer.Stop();stopTimer=null;}
-        if(player!=null){
-            var old=player;player=null;old.Close();
-            Btn("Listen").Content="\uE768";
-        }
-    }
-    void Listen(){
-        if(player!=null){StopListening();return;}
-        if(audio==null || job!=null)return;
-        try{
-            var uri=new Uri(audio,UriKind.Absolute);
-            if(!uri.IsFile || !File.Exists(audio))throw new IOException();
-            var active=new MediaPlayer();
-            player=active;
-            active.MediaEnded+=(o,e)=>{if(player==active)StopListening();};
-            active.MediaFailed+=(o,e)=>{
-                if(player!=active)return;
-                StopListening();Report("Windows couldn’t play this local audio format.",-2,true);
-            };
-            stopTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(15)};
-            stopTimer.Tick+=(o,e)=>{if(player==active)StopListening();};
-            stopTimer.Start();
-            Btn("Listen").Content="\uE71A";
-            active.Open(uri);active.Play();
-        }catch(Exception){StopListening();Report("Couldn’t play the local file.",-2,true);}
-    }
     void Layout() {
         bool preview=Get<Border>("PreviewPanel").Visibility==Visibility.Visible;
-        int height=editing?550:preview?(site=="Spotify"?582:540):492;
+        int height=editing?492:preview?(site=="YouTube"?582:540):492;
         Get<Grid>("Frame").Height=height;
         Get<Grid>("Art").Clip=new RectangleGeometry(new Rect(0,0,796,height),16,16);
-        Get<StackPanel>("MainPanel").Margin=new Thickness(40,preview||site=="Spotify"?92:111,40,0);
-        Txt("Caption").Margin=new Thickness(0,preview||site=="Spotify"?17:30,0,10);
+        Get<StackPanel>("MainPanel").Margin=new Thickness(40,preview||site=="YouTube"?92:111,40,0);
+        Txt("Caption").Margin=new Thickness(0,preview||site=="YouTube"?17:30,0,10);
     }
     void RefreshSource() {
-        bool spotify=site=="Spotify";
-        Txt("Quality").Text=spotify?AudioQuality():prefs.Video==0?"Best available quality":prefs.Video+"p preferred";
-        Txt("Source").Text=audio==null?"MP3 requires your own audio file.":(manualAudio?"File  ·  ":"Match  ·  ")+Path.GetFileName(audio);
-        Txt("Source").ToolTip=audio;
-        Show("Browse",audio!=null);Show("Listen",audio!=null);
+        Txt("Badge").Text=AudioOnly?"MP3":"HQ";
+        Txt("Quality").Text=AudioOnly?prefs.Audio+" kbps":prefs.Video==0?"Best available quality":prefs.Video+"p preferred";
+        if(videoDetails!=null){
+            int last=videoDetails.LastIndexOf("  ·  ",StringComparison.Ordinal);
+            string details=videoDetails;
+            if(AudioOnly){
+                if(last>=0&&details.Substring(last).Contains("×"))details=details.Substring(0,last);
+                details+="  ·  MP3";
+            }
+            Txt("PreviewDetails").ToolTip=Txt("PreviewDetails").Text=details;
+        }
         string path=Destination;
         string name=Path.GetFileName(path.TrimEnd('\\','/'));
         Txt("FolderName").Text=String.IsNullOrEmpty(name)?path:name;
@@ -71,37 +49,23 @@ internal sealed partial class ClipDock {
     void PaintPreview(string title,string details) {
         Show("PreviewPanel",true);
         var cover=Get<Border>("Cover");
-        cover.Width=site=="Spotify"?55:95;
         cover.Background=ColorOf("#272727");
-        Txt("CoverIcon").Text=site=="Spotify"?"\uE8D6":"\uE714";
+        Txt("CoverIcon").Text="\uE714";
         Show("CoverIcon",true);
         Txt("PreviewTitle").ToolTip=Txt("PreviewTitle").Text=title;
         Txt("PreviewDetails").ToolTip=Txt("PreviewDetails").Text=details;
         Layout();
     }
-    void ShowFile(){
-        if(audio==null)return;
-        string size="";
-        try {size="  ·  "+(new FileInfo(audio).Length/1048576.0).ToString("0.##")+" MB";}catch(Exception){}
-        PaintPreview(Path.GetFileNameWithoutExtension(audio),"Local file  ·  "+Path.GetExtension(audio).TrimStart('.').ToUpperInvariant()+size);
-    }
-    void UpdateInput(bool keepFile=false) {
-        StopListening();
-        CancelPreview();
-        trackReady=false;
-        if(!keepFile||!manualAudio){audio=null;manualAudio=false;}
+    void UpdateInput() {
+        CancelPreview();videoDetails=null;
         Show("Hint",link.Text.Length==0);
         Show("PreviewPanel",false);
         Reset();RefreshSource();
         string url=Links.Parse(link.Text,site);
         if(url!=null)LoadPreview(url);
-        else if(audio!=null)ShowFile();
-        else if(site=="Spotify" && !String.IsNullOrWhiteSpace(link.Text))
-            PaintPreview("Check this track link","Use an open.spotify.com/track link.");
         Layout();
     }
     async void LoadPreview(string url) {
-        bool spotify=site=="Spotify";
         var current=new CancellationTokenSource();
         current.CancelAfter(TimeSpan.FromSeconds(40));
         pending=current;
@@ -111,15 +75,11 @@ internal sealed partial class ClipDock {
         PaintPreview("Loading preview…",site);
         try {
             await Task.Delay(380,token);
-            var result=await Task.Run(()=>spotify?Preview.Track(url,settings.Library,token):
+            var result=await Task.Run(()=>
                 Preview.Video(Bundle.Prepare(Preferences.Root,token),url,settings.Video,token),token);
             if(current!=pending)return;
             PaintPreview(result.Title,result.Details);
-            if(spotify) {
-                trackReady=true;
-                if(!manualAudio)audio=result.Source;
-                if(audio==null)Txt("PreviewDetails").Text="Spotify  ·  Preview only";
-            }
+            videoDetails=result.Details;
             loading=false;RefreshSource();
             if(!String.IsNullOrEmpty(result.ImageUrl)){
                 try {
@@ -132,8 +92,7 @@ internal sealed partial class ClipDock {
             }
         } catch(Exception) {
             if(current!=pending)return;
-            if(audio!=null)ShowFile();
-            else PaintPreview("Preview unavailable",spotify?"Check the track link or choose local audio.":"Check the link or try downloading directly.");
+            PaintPreview("Preview unavailable","Check the link or try downloading directly.");
         } finally {
             if(current==pending){pending=null;loading=false;SetButton();}
             current.Dispose();
@@ -142,16 +101,14 @@ internal sealed partial class ClipDock {
     void InitSettings(){
         Btn("Settings").Click+=(o,e)=>SettingsPage(!editing);
         Btn("Discard").Click+=(o,e)=>SettingsPage(false);
-        Btn("ChooseFolder").Click+=(o,e)=>ChooseFolder(false);
-        Btn("ChooseLibrary").Click+=(o,e)=>ChooseFolder(true);
-        Btn("ClearLibrary").Click+=(o,e)=>{draft.Library="";ShowPaths();};
+        Btn("ChooseFolder").Click+=(o,e)=>ChooseFolder();
         Btn("Apply").Click+=(o,e)=>{
             try {
                 if(draft.Folder!=""&&!Directory.Exists(draft.Folder))throw new DirectoryNotFoundException();
                 draft.Save(Preferences.Root);
-                bool changes=draft.Video!=prefs.Video || draft.Library!=prefs.Library;
+                bool changes=draft.Video!=prefs.Video;
                 prefs=draft;SettingsPage(false);
-                if(changes)UpdateInput(true);
+                if(changes)UpdateInput();
                 else {Reset();RefreshSource();}
             }catch(Exception){Txt("SettingsMessage").Text="Couldn’t save. Check the destination folder and permissions.";}
         };
@@ -159,7 +116,6 @@ internal sealed partial class ClipDock {
     }
     void SettingsPage(bool open){
         if(job!=null)return;
-        StopListening();
         editing=open;
         Show("MainPanel",!open);Show("SettingsPanel",open);
         Txt("Header").Text=open?"Settings":"ClipDock";
@@ -192,20 +148,17 @@ internal sealed partial class ClipDock {
     void ShowPaths(){
         Txt("DestPath").ToolTip=draft.Folder==""?Downloads:draft.Folder;
         Txt("DestPath").Text=draft.Folder==""?"Downloads (default)":draft.Folder;
-        Txt("LibraryPath").ToolTip=Txt("LibraryPath").Text=draft.Library==""?"Off":draft.Library;
-        Show("ClearLibrary",draft.Library!="");
     }
     class Owner : Forms.IWin32Window {
         public IntPtr Handle{get;set;}
     }
-    void ChooseFolder(bool library){
+    void ChooseFolder(){
         using(var picker=new Forms.FolderBrowserDialog()) {
-            picker.Description=library?"Choose the folder containing your own audio files":"Choose where ClipDock saves files";
-            picker.SelectedPath=library?draft.Library:(draft.Folder==""?Downloads:draft.Folder);
-            picker.ShowNewFolderButton=!library;
+            picker.Description="Choose where ClipDock saves files";
+            picker.SelectedPath=(draft.Folder==""?Downloads:draft.Folder);
+            picker.ShowNewFolderButton=true;
             if(picker.ShowDialog(new Owner{Handle=new System.Windows.Interop.WindowInteropHelper(w).Handle})!=Forms.DialogResult.OK)return;
-            if(library)draft.Library=picker.SelectedPath;
-            else draft.Folder=picker.SelectedPath;
+            draft.Folder=picker.SelectedPath;
             ShowPaths();
         }
     }

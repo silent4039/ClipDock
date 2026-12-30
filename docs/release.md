@@ -1,12 +1,12 @@
-## ClipDock 1.4 for Windows x64
+## ClipDock 1.4.1 for Windows x64
 
-Download **ClipDock-1.4.exe** below and run it on Windows 10 or 11 with .NET Framework 4.8. The app is unsigned and includes its media tools.
+Download **ClipDock-1.4.1.exe** below and run it on Windows 10 or 11 with .NET Framework 4.8. The app is unsigned and includes its media tools.
 
-- Preview a YouTube or TikTok video’s thumbnail, title, creator, duration and resolution before downloading.
-- Use the settings gear to change the save folder, video resolution preference and MP3 conversion bitrate. ClipDock remembers these choices.
-- Preview a Spotify track’s title and artwork. Select a local music folder to match tracks to your own audio files by filename, or choose a file manually.
-- Listen to up to 15 seconds of your local audio before saving the MP3.
+- On YouTube, select **Audio only** to save an MP3 or **Video** to keep the picture and sound.
+- Preview the thumbnail, title, creator and duration before saving.
+- Use the settings gear to select your save folder, video resolution and MP3 bitrate (128, 192, 256 or 320 kbps).
+- TikTok stays video-only. The Spotify tab and local file picker have been removed.
 
-Spotify links provide metadata only. MP3 conversion requires a local audio file. Existing MP3s are copied without re-encoding.
+Use ClipDock only for content you have permission to download.
 
-[Source and build instructions](https://github.com/silent4039/ClipDock/tree/v1.4.0) · [Third-party sources and notices](https://github.com/silent4039/ClipDock/tree/v1.4.0/notices)
+[Source and build instructions](https://github.com/silent4039/ClipDock/tree/v1.4.1) · [Third-party sources and notices](https://github.com/silent4039/ClipDock/tree/v1.4.1/notices)
